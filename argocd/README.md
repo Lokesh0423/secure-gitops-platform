@@ -7,6 +7,6 @@ The staging and production Applications track the same image tag from the base c
 ## Before rollout
 
 - Check that the Argo CD ApplicationSet controller supports Go templates and `templatePatch`.
-- Render the chart with each override using `helm template secure-gitops-app helm/charts/app -f helm/charts/app/values-<environment>.yaml`. The current chart references named helpers that are absent from the repository. Resolve that before enabling sync.
+- Render the chart with each override using `helm template secure-gitops-app helm/charts/app -f helm/charts/app/values-<environment>.yaml`. Confirm that the Deployment selector matches the Pod labels and that the Deployment references the rendered ServiceAccount. The production override enables autoscaling; verify that an HPA targets this Deployment before rollout.
 - Review the existing `secure-gitops-app` Application before creating the ApplicationSet. It already targets `app-prod` and uses automated pruning. Plan the ownership handover and preserve workloads. Two Applications should never manage the same production workloads.
 - Validate the generated Applications in a test Argo CD instance. Confirm dev auto-syncs and staging and production wait for manual sync.
