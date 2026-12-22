@@ -35,13 +35,12 @@ spec:
       destination:
         server: https://kubernetes.default.svc
         namespace: '{{ .namespace }}'
+  templatePatch: |
+    spec:
       syncPolicy:
         syncOptions:
           - CreateNamespace=true
-  templatePatch: |
-    {{- if .autoSync }}
-    spec:
-      syncPolicy:
+        {{- if .autoSync }}
         automated:
           selfHeal: true
-    {{- end }}
+        {{- end }}

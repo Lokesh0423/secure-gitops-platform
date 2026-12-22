@@ -59,7 +59,7 @@ jobs:
 
       - name: Build Docker image
         run: |
-          docker build \
+          docker build --pull \
             -t ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.IMAGE_TAG }} \
             -t ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}:latest \
             ./app
@@ -75,9 +75,14 @@ jobs:
           vuln-type: "os"
           ignore-unfixed: false
 
+      - name: Show vulnerability findings in the job log
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        run: |
+          jq -r '.runs[]?.results[]? | select((.ruleId // "") | startswith("CVE-")) | [.ruleId, .level, (.message.text // "")] | @tsv' trivy-results.sarif
+
       - name: Upload Trivy SARIF report
         uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        if: always() && hashFiles('trivy-results.sarif') != ''
         with:
           sarif_file: trivy-results.sarif
 
@@ -154,3 +159,38 @@ jobs:
       - name: Terraform Format Check
         working-directory: infrastructure/terraform
         run: terraform fmt -check -recursive
+
+  validate-applicationset:
+    name: Validate ApplicationSet Helm charts
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install YAML parser
+        run: python -m pip install PyYAML==6.0.2
+
+      - name: Render and validate environment charts
+        run: |
+          set -eu
+          chart=helm/charts/app
+          for environment in dev staging production; do
+            case "$environment" in
+              production) namespace=app-prod ;;
+              *) namespace="app-$environment" ;;
+            esac
+            helm lint "$chart" -f "$chart/values-$environment.yaml"
+            helm template secure-gitops-app "$chart" \
+              --namespace "$namespace" \
+              -f "$chart/values-$environment.yaml" \
+              > "$RUNNER_TEMP/$environment.yaml"
+          done
+          python scripts/validate_applicationset.py "$RUNNER_TEMP"
