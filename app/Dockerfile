@@ -8,6 +8,9 @@ RUN npm ci --omit=dev
 # Runtime stage
 FROM node:22-alpine
 
+# Install available Alpine security updates before scanning the runtime image.
+RUN apk upgrade --no-cache
+
 # Security: run as non-root user
 RUN addgroup -g 1001 -S appgroup && \
     adduser -u 1001 -S appuser -G appgroup

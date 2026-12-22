@@ -1,0 +1,7 @@
+image:
+  digest: ""
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
