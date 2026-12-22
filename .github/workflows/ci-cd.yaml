@@ -9,7 +9,6 @@ on:
 env:
   ACR_REGISTRY: acrgitoopsdev.azurecr.io
   IMAGE_NAME: secure-gitops-app
-  HELM_CHART_PATH: helm/charts/app
 
 jobs:
   test:
@@ -25,10 +24,13 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Audit locked dependencies
+        run: npm audit --audit-level=high
 
       - name: Run linter
         run: npm run lint
@@ -45,7 +47,7 @@ jobs:
   build-and-scan:
     name: Build & Trivy Scan
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, validate-applicationset]
     permissions:
       contents: read
       security-events: write
@@ -55,13 +57,12 @@ jobs:
 
       - name: Set image tag
         id: vars
-        run: echo "IMAGE_TAG=${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+        run: echo "IMAGE_TAG=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Build Docker image
         run: |
           docker build --pull \
             -t ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.IMAGE_TAG }} \
-            -t ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}:latest \
             ./app
 
       - name: Run Trivy vulnerability scan
@@ -85,6 +86,7 @@ jobs:
         if: always() && hashFiles('trivy-results.sarif') != ''
         with:
           sarif_file: trivy-results.sarif
+          category: trivy-local
 
       - name: Login to ACR
         if: github.ref == 'refs/heads/main' && vars.ACR_CONFIGURED == 'true'
@@ -94,46 +96,53 @@ jobs:
           username: ${{ secrets.ACR_USERNAME }}
           password: ${{ secrets.ACR_PASSWORD }}
 
-      - name: Push image to ACR
+      - name: Push candidate image and capture registry digest
+        id: publish
         if: github.ref == 'refs/heads/main' && vars.ACR_CONFIGURED == 'true'
+        env:
+          IMAGE: ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.IMAGE_TAG }}
         run: |
-          docker push ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.IMAGE_TAG }}
-          docker push ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+          set -euo pipefail
+          docker push "$IMAGE" | tee "$RUNNER_TEMP/registry-push.log"
+          digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/registry-push.log" | tail -n 1)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Registry digest missing"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          docker pull "${IMAGE%:*}@$digest"
 
-      - name: Skip push notice
-        if: github.ref == 'refs/heads/main' && vars.ACR_CONFIGURED != 'true'
-        run: echo "Skipping registry push - ACR_CONFIGURED repo variable not set. Image was built and scanned successfully."
-
-      - name: Output image tag
-        id: image
-        run: echo "tag=${{ steps.vars.outputs.IMAGE_TAG }}" >> $GITHUB_OUTPUT
-
-    outputs:
-      image_tag: ${{ steps.image.outputs.tag }}
-
-  update-helm:
-    name: Update Helm Image Tag
-    runs-on: ubuntu-latest
-    needs: build-and-scan
-    if: github.ref == 'refs/heads/main' && vars.ACR_CONFIGURED == 'true'
-
-    steps:
-      - uses: actions/checkout@v4
+      - name: Scan the published image by digest
+        if: github.ref == 'refs/heads/main' && vars.ACR_CONFIGURED == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          image-ref: "${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.publish.outputs.digest }}"
+          format: "sarif"
+          output: "trivy-published.sarif"
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          vuln-type: "os"
+          ignore-unfixed: false
 
-      - name: Update image tag in Helm values
-        run: |
-          sed -i "s|tag: .*|tag: \"${{ needs.build-and-scan.outputs.image_tag }}\"|" \
-            ${{ env.HELM_CHART_PATH }}/values.yaml
+      - name: Upload published image scan
+        uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles('trivy-published.sarif') != ''
+        with:
+          sarif_file: trivy-published.sarif
+          category: trivy-published
 
-      - name: Commit updated Helm values
+      - name: Record candidate for reviewed promotion
+        if: github.ref == 'refs/heads/main' && vars.ACR_CONFIGURED == 'true'
+        env:
+          IMAGE: ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.publish.outputs.digest }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add ${{ env.HELM_CHART_PATH }}/values.yaml
-          git commit -m "chore: update image tag to ${{ needs.build-and-scan.outputs.image_tag }} [skip ci]"
-          git push
+          {
+            echo "## Verified image candidate"
+            printf 'Image: %s\n' "$IMAGE"
+            printf 'Source commit: %s\n' "$GITHUB_SHA"
+            echo "Promote the digest through a reviewed change to the environment values."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Explain unconfigured registry
+        if: github.ref == 'refs/heads/main' && vars.ACR_CONFIGURED != 'true'
+        run: echo "Registry publishing is not configured. No image was promoted."
 
   terraform-validate:
     name: Terraform Validate
@@ -178,19 +187,8 @@ jobs:
       - name: Install YAML parser
         run: python -m pip install PyYAML==6.0.2
 
-      - name: Render and validate environment charts
-        run: |
-          set -eu
-          chart=helm/charts/app
-          for environment in dev staging production; do
-            case "$environment" in
-              production) namespace=app-prod ;;
-              *) namespace="app-$environment" ;;
-            esac
-            helm lint "$chart" -f "$chart/values-$environment.yaml"
-            helm template secure-gitops-app "$chart" \
-              --namespace "$namespace" \
-              -f "$chart/values-$environment.yaml" \
-              > "$RUNNER_TEMP/$environment.yaml"
-          done
-          python scripts/validate_applicationset.py "$RUNNER_TEMP"
+      - name: Render and validate environment charts and ApplicationSet templates
+        run: python scripts/validate_applicationset.py
+
+      - name: Test promotion guards
+        run: python -m unittest discover -s scripts -p 'test_*.py'

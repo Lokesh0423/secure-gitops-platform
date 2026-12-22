@@ -1,36 +1,54 @@
-# Review the environment ApplicationSet
+# Environment ApplicationSet
 
-The list generator maps dev, staging, and production to separate namespaces on the same cluster. Each Application uses the common Helm chart and its own values override. Dev syncs automatically with self-healing. Staging and production require an operator to initiate sync.
+The environment chart lives in `helm/charts/environments`. The existing
+`secure-gitops-app` Application continues to use `helm/charts/app`. Changes
+to this chart do not change the legacy production Application's desired chart.
 
-The staging and production Applications track the same image tag from the base chart. Manual sync controls when a revision is deployed. If you need strict promotion of a specific image, pin the approved image tag or digest per environment and restrict sync permissions through Argo CD RBAC.
+The legacy chart already references missing Helm helpers on the current
+main branch. Its repair and live reconciliation status need a separate
+production review.
 
-## Before rollout
+The list generator selects only entries with `enabled: "true"`. All environments
+start disabled until a verified image digest is configured. Dev uses automated
+sync with self-healing. Staging and production require an operator to sync.
+Generated Applications use their own names as Helm release names. Shared
+resource syncs are blocked, and deleting the ApplicationSet preserves child
+resources.
 
-- Check that the Argo CD ApplicationSet controller supports Go templates and `templatePatch`.
-- Render the chart with each override using `helm template secure-gitops-app helm/charts/app -f helm/charts/app/values-<environment>.yaml`. Confirm that the Deployment selector matches the Pod labels and that the Deployment references the rendered ServiceAccount. The production override enables autoscaling; verify that an HPA targets this Deployment before rollout.
-- Review the existing `secure-gitops-app` Application before creating the ApplicationSet. It already targets `app-prod` and uses automated pruning. Plan the ownership handover and preserve workloads. Two Applications should never manage the same production workloads.
-- Validate the generated Applications in a test Argo CD instance. Confirm dev auto-syncs and staging and production wait for manual sync.
+## Verify and promote an image
 
-## Validate the chart
+1. On a configured `main` run, find the candidate digest in the CI job summary.
+   The job scans the pushed image by digest. A pull request run only builds and
+   scans locally and cannot publish a candidate.
+2. Review the successful dependency audit and image scan. The Trivy gate covers
+   OS packages. The npm audit gate covers the locked application dependencies.
+3. Set the approved `image.digest` in the environment chart's `values.yaml`
+   or the relevant environment override in a reviewed change. Set each desired
+   environment's `enabled` flag to `"true"` in the ApplicationSet. Production
+   requires its own digest in `values-production.yaml` and an approved handover
+   reference in `production-handover.yaml`.
+4. Merge the reviewed promotion change after CI passes. Applying the
+   ApplicationSet remains a separate operational action.
 
-From the repository root, render each environment with Helm and run the same
-resource checks used in CI. Install PyYAML for the validation script.
+The validation job uses a synthetic digest for disabled environments without
+a configured digest. It renders the chart and evaluates the Go template
+expressions with Helm's `tpl`. It checks selectors, ServiceAccounts, HPA
+targets and the intended sync policies. It does not run an Argo CD controller.
 
-```bash
-output_dir="$(mktemp -d)"
-for environment in dev staging production; do
-  case "$environment" in
-    production) namespace=app-prod ;;
-    *) namespace="app-$environment" ;;
-  esac
-  helm lint helm/charts/app -f "helm/charts/app/values-$environment.yaml"
-  helm template secure-gitops-app helm/charts/app --namespace "$namespace" \
-    -f "helm/charts/app/values-$environment.yaml" > "$output_dir/$environment.yaml"
-done
-python3 scripts/validate_applicationset.py "$output_dir"
-rm -r "$output_dir"
-```
+## Production ownership handover
 
-These checks render locally. They do not verify the ApplicationSet controller
-or the production ownership handover. Review those steps before applying the
-ApplicationSet. Ingress configuration remains a separate rollout decision.
+The existing `secure-gitops-app` targets `app-prod` with automated sync and
+pruning. Before enabling production, inventory the live Application, its
+tracked resources and their selectors, and agree on a rollback and ownership
+transfer with the platform owner. Suspend the legacy Application's automated
+reconciliation through an approved operational change. Check the rendered
+resource names and immutable selectors against the live workloads and resolve
+any differences before transfer. Preserve workloads and review finalizers
+before retiring any Application. Verify that only one Application owns each
+resource before resuming sync. Record the approved change reference in
+`production-handover.yaml` after the handover is approved.
+
+The shared-resource guard can block a sync while another Application owns a
+resource. It cannot detect differently named duplicate workloads. Review
+Argo CD RBAC for manual production sync and verify HPA metrics availability
+in the target cluster. No cluster changes are performed by the CI checks.

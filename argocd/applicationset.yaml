@@ -4,6 +4,8 @@ metadata:
   name: secure-gitops-environments
   namespace: argocd
 spec:
+  syncPolicy:
+    preserveResourcesOnDeletion: true
   goTemplate: true
   goTemplateOptions:
     - missingkey=error
@@ -11,14 +13,20 @@ spec:
     - list:
         elements:
           - environment: dev
+            enabled: "false"
             namespace: app-dev
             autoSync: true
           - environment: staging
+            enabled: "false"
             namespace: app-staging
             autoSync: false
           - environment: production
+            enabled: "false"
             namespace: app-prod
             autoSync: false
+      selector:
+        matchLabels:
+          enabled: "true"
   template:
     metadata:
       name: 'secure-gitops-{{ .environment }}'
@@ -27,9 +35,8 @@ spec:
       source:
         repoURL: https://github.com/Lokesh0423/secure-gitops-platform
         targetRevision: main
-        path: helm/charts/app
+        path: helm/charts/environments
         helm:
-          releaseName: secure-gitops-app
           valueFiles:
             - 'values-{{ .environment }}.yaml'
       destination:
@@ -40,6 +47,7 @@ spec:
       syncPolicy:
         syncOptions:
           - CreateNamespace=true
+          - FailOnSharedResource=true
         {{- if .autoSync }}
         automated:
           selfHeal: true
