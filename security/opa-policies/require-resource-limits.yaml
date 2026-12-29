@@ -1,41 +1,51 @@
-# ConstraintTemplate: Require CPU and memory limits on all containers
-apiVersion: templates.gatekeeper.sh/v1beta1
+apiVersion: templates.gatekeeper.sh/v1
 kind: ConstraintTemplate
 metadata:
   name: k8srequiredresourcelimits
-  annotations:
-    description: "Requires all containers to define CPU and memory limits to prevent resource exhaustion attacks."
 spec:
   crd:
     spec:
       names:
         kind: K8sRequiredResourceLimits
+      validation:
+        openAPIV3Schema:
+          type: object
   targets:
     - target: admission.k8s.gatekeeper.sh
       rego: |
         package k8srequiredresourcelimits
 
-        violation[{"msg": msg}] {
-          container := input.review.object.spec.containers[_]
-          not container.resources.limits.cpu
-          msg := sprintf("Container '%v' must set resources.limits.cpu", [container.name])
+        pod_spec(obj) = spec {
+          obj.kind == "Pod"
+          spec := obj.spec
         }
 
-        violation[{"msg": msg}] {
-          container := input.review.object.spec.containers[_]
-          not container.resources.limits.memory
-          msg := sprintf("Container '%v' must set resources.limits.memory", [container.name])
+        pod_spec(obj) = spec {
+          obj.kind == "CronJob"
+          spec := obj.spec.jobTemplate.spec.template.spec
         }
 
----
-apiVersion: constraints.gatekeeper.sh/v1beta1
-kind: K8sRequiredResourceLimits
-metadata:
-  name: require-resource-limits
-spec:
-  match:
-    kinds:
-      - apiGroups: [""]
-        kinds: ["Pod"]
-    excludedNamespaces:
-      - kube-system
+        pod_spec(obj) = spec {
+          obj.kind != "Pod"
+          obj.kind != "CronJob"
+          spec := obj.spec.template.spec
+        }
+
+        container[c] {
+          c := object.get(pod_spec(input.review.object), "containers", [])[_]
+        }
+
+        container[c] {
+          c := object.get(pod_spec(input.review.object), "initContainers", [])[_]
+        }
+
+        required_limit["cpu"]
+        required_limit["memory"]
+
+        violation[{"msg": msg}] {
+          c := container[_]
+          key := required_limit[_]
+          limits := object.get(object.get(c, "resources", {}), "limits", {})
+          object.get(limits, key, "") == ""
+          msg := sprintf("Container %q must set resources.limits.%s", [c.name, key])
+        }
