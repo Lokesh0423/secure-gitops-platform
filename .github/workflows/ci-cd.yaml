@@ -12,6 +12,25 @@ env:
   HELM_CHART_PATH: helm/charts/app
 
 jobs:
+  policy-tests:
+    name: Gatekeeper Policy Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Gator CLI
+        run: |
+          version=v3.16.3
+          archive=gator-${version}-linux-amd64.tar.gz
+          curl --fail --silent --show-error --location --remote-name https://github.com/open-policy-agent/gatekeeper/releases/download/${version}/${archive}
+          curl --fail --silent --show-error --location --remote-name https://github.com/open-policy-agent/gatekeeper/releases/download/${version}/sha256sums.txt
+          grep "${archive}$" sha256sums.txt | sha256sum --check --strict
+          tar -xzf "$archive"
+          sudo install -m 0755 gator /usr/local/bin/gator
+      - name: Verify policy suite
+        run: gator verify security/policy-tests/suite.yaml
+
   test:
     name: Lint & Test
     runs-on: ubuntu-latest
@@ -45,7 +64,7 @@ jobs:
   build-and-scan:
     name: Build & Trivy Scan
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, policy-tests]
     permissions:
       contents: read
       security-events: write

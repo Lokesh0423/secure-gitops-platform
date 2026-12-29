@@ -1,0 +1,39 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "good-deployment",
+    "namespace": "app-prod"
+  },
+  "spec": {
+    "selector": {
+      "matchLabels": {
+        "app": "good-deployment"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "good-deployment"
+        }
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "app",
+            "image": "nginx:1.27.4",
+            "resources": {
+              "limits": {
+                "cpu": "500m",
+                "memory": "256Mi"
+              }
+            },
+            "securityContext": {
+              "privileged": false
+            }
+          }
+        ]
+      }
+    }
+  }
+}

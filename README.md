@@ -9,6 +9,7 @@ Git Push (main)
 ▼
 GitHub Actions CI Pipeline
 ├─ Lint & Test (Jest, ESLint)
+├─ Gatekeeper policy tests (Gator; required before image build)
 ├─ Build & Security Scan (Trivy)
 ├─ SARIF report upload
 └─ Push image to registry (conditional)
@@ -49,7 +50,7 @@ secure-gitops-platform/
 │   ├── prometheus.yaml         # Scrape config, retention policy
 │   └── alerts.yaml             # AlertManager rules (optional)
 ├── security/
-│   └── opa-gatekeeper/         # OPA policies (enforce pod security, resource limits)
+│   └── opa-policies/           # Gatekeeper templates and constraints
 └── README.md
 
 ## Key Features
@@ -143,3 +144,46 @@ kubectl port-forward svc/app 3000:3000
 
 - terraform-azure-infra: AKS, networking, ACR modules
 - azure-cicd-pipeline: Azure DevOps multi-stage pipeline
+
+
+## Gatekeeper policy-as-code
+
+The three deny constraints under `security/opa-policies/constraints/` validate Pods and the Pod templates of Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs and CronJobs.
+
+| Constraint | Rejection criteria |
+|---|---|
+| `deny-privileged-containers` | `securityContext.privileged: true`, including init and ephemeral containers |
+| `deny-latest-image-tags` | Explicit `:latest` (even with a digest) or an omitted tag without a digest; an explicit non-latest tag or digest-only reference passes |
+| `require-resource-limits` | Missing/empty CPU or memory limit on regular or init containers; ephemeral containers are intentionally excluded because Kubernetes does not permit their resource requirements |
+
+All three exempt the control-plane and platform namespaces `kube-system`, `kube-public`, `kube-node-lease`, `gatekeeper-system`, `argocd` and `monitoring`. Review these exceptions before using the rules on another cluster. These are presence/tag checks, not a complete Pod security baseline; explicit version tags can still be mutable.
+
+### Run offline policy tests
+
+Install [Gator v3.16.3](https://github.com/open-policy-agent/gatekeeper/releases/tag/v3.16.3) for your platform, then from the repository root:
+
+```sh
+gator verify security/policy-tests/suite.yaml
+```
+
+The test suite uses real ConstraintTemplates and Constraints, with 30 positive and negative cases, including registry ports, digest pinning, init/ephemeral containers, workload templates and namespace exceptions. GitHub Actions runs it on pull requests and pushes to main; the image build and scan job depends on successful policy tests. Offline tests do not prove admission behavior in a running Kubernetes cluster.
+
+### Apply to a disposable Kubernetes cluster
+
+Install Gatekeeper v3.16.3 (or a compatible release) first, wait for its controller and admission webhook to be ready, then register the three templates before their constraints:
+
+```sh
+kubectl apply -f security/opa-policies/deny-privileged-containers.yaml
+kubectl apply -f security/opa-policies/deny-latest-image-tags.yaml
+kubectl apply -f security/opa-policies/require-resource-limits.yaml
+kubectl wait --for=condition=Established --timeout=120s crd/k8sdenyprivilegedcontainers.constraints.gatekeeper.sh crd/k8sdenylatestimagetags.constraints.gatekeeper.sh crd/k8srequiredresourcelimits.constraints.gatekeeper.sh
+kubectl apply -f security/opa-policies/constraints/
+kubectl create namespace app-prod --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply --dry-run=server -f security/policy-tests/fixtures/compliant.json
+# Expected to be denied:
+kubectl apply --dry-run=server -f security/policy-tests/fixtures/privileged.json
+kubectl apply --dry-run=server -f security/policy-tests/fixtures/latest.json
+kubectl apply --dry-run=server -f security/policy-tests/fixtures/no-limits.json
+```
+
+The separate legacy `restrict-root-containers.yaml` is unchanged and outside this new suite. Install the three requested policies using the explicit commands above, not a recursive apply of the entire legacy directory. The Argo CD application currently tracks the application Helm chart only; policy installation is a separate cluster bootstrap step, not an automatic production deployment.

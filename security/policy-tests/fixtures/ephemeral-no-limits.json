@@ -1,0 +1,31 @@
+{
+  "apiVersion": "v1",
+  "kind": "Pod",
+  "metadata": {
+    "name": "ephemeral-no-limits",
+    "namespace": "app-prod"
+  },
+  "spec": {
+    "containers": [
+      {
+        "name": "app",
+        "image": "nginx:1.27.4",
+        "resources": {
+          "limits": {
+            "cpu": "500m",
+            "memory": "256Mi"
+          }
+        },
+        "securityContext": {
+          "privileged": false
+        }
+      }
+    ],
+    "ephemeralContainers": [
+      {
+        "name": "debug",
+        "image": "busybox:1.36"
+      }
+    ]
+  }
+}

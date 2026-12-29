@@ -1,0 +1,20 @@
+{
+  "apiVersion": "v1",
+  "kind": "Pod",
+  "metadata": {
+    "name": "excluded",
+    "namespace": "kube-system"
+  },
+  "spec": {
+    "containers": [
+      {
+        "name": "app",
+        "image": "nginx",
+        "resources": {},
+        "securityContext": {
+          "privileged": true
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sdenyprivilegedcontainers
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sDenyPrivilegedContainers
+      validation:
+        openAPIV3Schema:
+          type: object
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sdenyprivilegedcontainers
+
+        pod_spec(obj) = spec {
+          obj.kind == "Pod"
+          spec := obj.spec
+        }
+
+        pod_spec(obj) = spec {
+          obj.kind == "CronJob"
+          spec := obj.spec.jobTemplate.spec.template.spec
+        }
+
+        pod_spec(obj) = spec {
+          obj.kind != "Pod"
+          obj.kind != "CronJob"
+          spec := obj.spec.template.spec
+        }
+
+        container[c] {
+          c := object.get(pod_spec(input.review.object), "containers", [])[_]
+        }
+
+        container[c] {
+          c := object.get(pod_spec(input.review.object), "initContainers", [])[_]
+        }
+
+        container[c] {
+          c := object.get(pod_spec(input.review.object), "ephemeralContainers", [])[_]
+        }
+
+        violation[{"msg": msg}] {
+          c := container[_]
+          object.get(object.get(c, "securityContext", {}), "privileged", false) == true
+          msg := sprintf("Container %q must not be privileged", [c.name])
+        }
