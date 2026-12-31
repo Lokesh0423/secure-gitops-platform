@@ -1,0 +1,54 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: secure-gitops-environments
+  namespace: argocd
+spec:
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - list:
+        elements:
+          - environment: dev
+            enabled: "false"
+            namespace: app-dev
+            autoSync: true
+          - environment: staging
+            enabled: "false"
+            namespace: app-staging
+            autoSync: false
+          - environment: production
+            enabled: "false"
+            namespace: app-prod
+            autoSync: false
+      selector:
+        matchLabels:
+          enabled: "true"
+  template:
+    metadata:
+      name: 'secure-gitops-{{ .environment }}'
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/Lokesh0423/secure-gitops-platform
+        targetRevision: main
+        path: helm/charts/environments
+        helm:
+          valueFiles:
+            - 'values-{{ .environment }}.yaml'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .namespace }}'
+  templatePatch: |
+    spec:
+      syncPolicy:
+        syncOptions:
+          - CreateNamespace=true
+          - FailOnSharedResource=true
+        {{- if .autoSync }}
+        automated:
+          selfHeal: true
+        {{- end }}
