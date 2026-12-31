@@ -1,0 +1,24 @@
+{
+  "apiVersion": "v1",
+  "kind": "Pod",
+  "metadata": {
+    "name": "no-memory",
+    "namespace": "app-prod"
+  },
+  "spec": {
+    "containers": [
+      {
+        "name": "app",
+        "image": "nginx:1.27.4",
+        "resources": {
+          "limits": {
+            "cpu": "500m"
+          }
+        },
+        "securityContext": {
+          "privileged": false
+        }
+      }
+    ]
+  }
+}

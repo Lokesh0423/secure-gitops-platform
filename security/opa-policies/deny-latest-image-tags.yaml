@@ -1,0 +1,60 @@
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sdenylatestimagetags
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sDenyLatestImageTags
+      validation:
+        openAPIV3Schema:
+          type: object
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sdenylatestimagetags
+
+        pod_spec(obj) = spec {
+          obj.kind == "Pod"
+          spec := obj.spec
+        }
+
+        pod_spec(obj) = spec {
+          obj.kind == "CronJob"
+          spec := obj.spec.jobTemplate.spec.template.spec
+        }
+
+        pod_spec(obj) = spec {
+          obj.kind != "Pod"
+          obj.kind != "CronJob"
+          spec := obj.spec.template.spec
+        }
+
+        container[c] {
+          c := object.get(pod_spec(input.review.object), "containers", [])[_]
+        }
+
+        container[c] {
+          c := object.get(pod_spec(input.review.object), "initContainers", [])[_]
+        }
+
+        container[c] {
+          c := object.get(pod_spec(input.review.object), "ephemeralContainers", [])[_]
+        }
+
+        violation[{"msg": msg}] {
+          c := container[_]
+          name := split(c.image, "@")[0]
+          segments := split(name, "/")
+          endswith(segments[count(segments)-1], ":latest")
+          msg := sprintf("Container %q uses a latest image tag: %s", [c.name, c.image])
+        }
+
+        violation[{"msg": msg}] {
+          c := container[_]
+          not contains(c.image, "@")
+          segments := split(c.image, "/")
+          not contains(segments[count(segments)-1], ":")
+          msg := sprintf("Container %q has an implicit latest image tag: %s", [c.name, c.image])
+        }

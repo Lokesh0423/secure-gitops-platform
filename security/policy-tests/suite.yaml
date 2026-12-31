@@ -1,0 +1,137 @@
+apiVersion: test.gatekeeper.sh/v1alpha1
+kind: Suite
+tests:
+  - name: deny-privileged-containers
+    template: ../opa-policies/deny-privileged-containers.yaml
+    constraint: ../opa-policies/constraints/deny-privileged-containers.yaml
+    cases:
+      - name: compliant
+        object: fixtures/compliant.json
+        assertions:
+          - violations: 0
+      - name: default-privilege
+        object: fixtures/default-privilege.json
+        assertions:
+          - violations: 0
+      - name: privileged
+        object: fixtures/privileged.json
+        assertions:
+          - violations: 1
+      - name: privileged-init
+        object: fixtures/privileged-init.json
+        assertions:
+          - violations: 1
+      - name: privileged-ephemeral
+        object: fixtures/privileged-ephemeral.json
+        assertions:
+          - violations: 1
+      - name: good-deployment
+        object: fixtures/good-deployment.json
+        assertions:
+          - violations: 0
+      - name: bad-deployment
+        object: fixtures/bad-deployment.json
+        assertions:
+          - violations: 1
+      - name: bad-cronjob
+        object: fixtures/bad-cronjob.json
+        assertions:
+          - violations: 1
+      - name: excluded
+        object: fixtures/excluded.json
+        assertions:
+          - violations: 0
+  - name: deny-latest-image-tags
+    template: ../opa-policies/deny-latest-image-tags.yaml
+    constraint: ../opa-policies/constraints/deny-latest-image-tags.yaml
+    cases:
+      - name: compliant
+        object: fixtures/compliant.json
+        assertions:
+          - violations: 0
+      - name: latest
+        object: fixtures/latest.json
+        assertions:
+          - violations: 1
+      - name: untagged
+        object: fixtures/untagged.json
+        assertions:
+          - violations: 1
+      - name: digest
+        object: fixtures/digest.json
+        assertions:
+          - violations: 0
+      - name: latest-digest
+        object: fixtures/latest-digest.json
+        assertions:
+          - violations: 1
+      - name: latest-init
+        object: fixtures/latest-init.json
+        assertions:
+          - violations: 1
+      - name: latest-ephemeral
+        object: fixtures/latest-ephemeral.json
+        assertions:
+          - violations: 1
+      - name: good-deployment
+        object: fixtures/good-deployment.json
+        assertions:
+          - violations: 0
+      - name: bad-deployment
+        object: fixtures/bad-deployment.json
+        assertions:
+          - violations: 1
+      - name: bad-cronjob
+        object: fixtures/bad-cronjob.json
+        assertions:
+          - violations: 1
+      - name: excluded
+        object: fixtures/excluded.json
+        assertions:
+          - violations: 0
+  - name: require-resource-limits
+    template: ../opa-policies/require-resource-limits.yaml
+    constraint: ../opa-policies/constraints/require-resource-limits.yaml
+    cases:
+      - name: compliant
+        object: fixtures/compliant.json
+        assertions:
+          - violations: 0
+      - name: no-limits
+        object: fixtures/no-limits.json
+        assertions:
+          - violations: 2
+      - name: no-cpu
+        object: fixtures/no-cpu.json
+        assertions:
+          - violations: 1
+            message: resources.limits.cpu
+      - name: no-memory
+        object: fixtures/no-memory.json
+        assertions:
+          - violations: 1
+            message: resources.limits.memory
+      - name: init-no-limits
+        object: fixtures/init-no-limits.json
+        assertions:
+          - violations: 2
+      - name: ephemeral-no-limits
+        object: fixtures/ephemeral-no-limits.json
+        assertions:
+          - violations: 0
+      - name: good-deployment
+        object: fixtures/good-deployment.json
+        assertions:
+          - violations: 0
+      - name: bad-deployment
+        object: fixtures/bad-deployment.json
+        assertions:
+          - violations: 2
+      - name: bad-cronjob
+        object: fixtures/bad-cronjob.json
+        assertions:
+          - violations: 2
+      - name: excluded
+        object: fixtures/excluded.json
+        assertions:
+          - violations: 0
