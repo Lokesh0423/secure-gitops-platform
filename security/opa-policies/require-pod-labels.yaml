@@ -1,0 +1,31 @@
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequiredpodlabels
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequiredPodLabels
+      validation:
+        openAPIV3Schema:
+          type: object
+          required: ["labels"]
+          properties:
+            labels:
+              type: array
+              minItems: 1
+              items:
+                type: string
+                minLength: 1
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequiredpodlabels
+
+        violation[{"msg": msg}] {
+          key := input.parameters.labels[_]
+          labels := object.get(input.review.object.metadata, "labels", {})
+          object.get(labels, key, "") == ""
+          msg := sprintf("Pod must have a non-empty %q label", [key])
+        }

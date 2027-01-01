@@ -148,7 +148,7 @@ kubectl port-forward svc/app 3000:3000
 
 ## Gatekeeper policy-as-code
 
-The three deny constraints under `security/opa-policies/constraints/` validate Pods and the Pod templates of Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs and CronJobs.
+The first three deny constraints under `security/opa-policies/constraints/` validate Pods and the Pod templates of Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs and CronJobs.
 
 | Constraint | Rejection criteria |
 |---|---|
@@ -156,7 +156,9 @@ The three deny constraints under `security/opa-policies/constraints/` validate P
 | `deny-latest-image-tags` | Explicit `:latest` (even with a digest) or an omitted tag without a digest; an explicit non-latest tag or digest-only reference passes |
 | `require-resource-limits` | Missing/empty CPU or memory limit on regular or init containers; ephemeral containers are intentionally excluded because Kubernetes does not permit their resource requirements |
 
-All three exempt the control-plane and platform namespaces `kube-system`, `kube-public`, `kube-node-lease`, `gatekeeper-system`, `argocd` and `monitoring`. Review these exceptions before using the rules on another cluster. These are presence/tag checks, not a complete Pod security baseline; explicit version tags can still be mutable.
+All four constraints exempt the control-plane and platform namespaces `kube-system`, `kube-public`, `kube-node-lease`, `gatekeeper-system`, `argocd` and `monitoring`. Review these exceptions before using the rules on another cluster. These are presence/tag checks, not a complete Pod security baseline; explicit version tags can still be mutable.
+
+The `require-pod-labels` constraint requires non-empty `app.kubernetes.io/name` and `app.kubernetes.io/instance` values on Pods. It checks Pod admission, including Pods created by a controller. Put the labels in the workload’s Pod template. An unlabeled Deployment can be admitted, then fail to create its Pods.
 
 ### Run offline policy tests
 
@@ -166,24 +168,27 @@ Install [Gator v3.16.3](https://github.com/open-policy-agent/gatekeeper/releases
 gator verify security/policy-tests/suite.yaml
 ```
 
-The test suite uses real ConstraintTemplates and Constraints, with 30 positive and negative cases, including registry ports, digest pinning, init/ephemeral containers, workload templates and namespace exceptions. GitHub Actions runs it on pull requests and pushes to main; the image build and scan job depends on successful policy tests. Offline tests do not prove admission behavior in a running Kubernetes cluster.
+The test suite uses real ConstraintTemplates and Constraints, with 34 positive and negative cases, including registry ports, digest pinning, init/ephemeral containers, workload templates and namespace exceptions. GitHub Actions runs it on pull requests and pushes to main; the image build and scan job depends on successful policy tests. Offline tests do not prove admission behavior in a running Kubernetes cluster.
 
 ### Apply to a disposable Kubernetes cluster
 
-Install Gatekeeper v3.16.3 (or a compatible release) first, wait for its controller and admission webhook to be ready, then register the three templates before their constraints:
+Install Gatekeeper v3.16.3 (or a compatible release) first, wait for its controller and admission webhook to be ready, then register the four templates before their constraints:
 
 ```sh
 kubectl apply -f security/opa-policies/deny-privileged-containers.yaml
 kubectl apply -f security/opa-policies/deny-latest-image-tags.yaml
 kubectl apply -f security/opa-policies/require-resource-limits.yaml
-kubectl wait --for=condition=Established --timeout=120s crd/k8sdenyprivilegedcontainers.constraints.gatekeeper.sh crd/k8sdenylatestimagetags.constraints.gatekeeper.sh crd/k8srequiredresourcelimits.constraints.gatekeeper.sh
+kubectl apply -f security/opa-policies/require-pod-labels.yaml
+kubectl wait --for=condition=Established --timeout=120s crd/k8sdenyprivilegedcontainers.constraints.gatekeeper.sh crd/k8sdenylatestimagetags.constraints.gatekeeper.sh crd/k8srequiredresourcelimits.constraints.gatekeeper.sh crd/k8srequiredpodlabels.constraints.gatekeeper.sh
 kubectl apply -f security/opa-policies/constraints/
 kubectl create namespace app-prod --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply --dry-run=server -f security/policy-tests/fixtures/labeled-pod.json
+# Expected to be denied by the required-label policy:
 kubectl apply --dry-run=server -f security/policy-tests/fixtures/compliant.json
-# Expected to be denied:
+# Negative fixtures for the other policies can also trigger label denials:
 kubectl apply --dry-run=server -f security/policy-tests/fixtures/privileged.json
 kubectl apply --dry-run=server -f security/policy-tests/fixtures/latest.json
 kubectl apply --dry-run=server -f security/policy-tests/fixtures/no-limits.json
 ```
 
-The separate legacy `restrict-root-containers.yaml` is unchanged and outside this new suite. Install the three requested policies using the explicit commands above, not a recursive apply of the entire legacy directory. The Argo CD application currently tracks the application Helm chart only; policy installation is a separate cluster bootstrap step, not an automatic production deployment.
+The separate legacy `restrict-root-containers.yaml` is unchanged and outside this new suite. Install the four tested policies using the explicit commands above, not a recursive apply of the entire legacy directory. The Argo CD application currently tracks the application Helm chart only; policy installation is a separate cluster bootstrap step, not an automatic production deployment.
