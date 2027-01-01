@@ -135,3 +135,24 @@ tests:
         object: fixtures/excluded.json
         assertions:
           - violations: 0
+  - name: require-pod-labels
+    template: ../opa-policies/require-pod-labels.yaml
+    constraint: ../opa-policies/constraints/require-pod-labels.yaml
+    cases:
+      - name: labeled
+        object: fixtures/labeled-pod.json
+        assertions:
+          - violations: 0
+      - name: missing-labels
+        object: fixtures/compliant.json
+        assertions:
+          - violations: 2
+      - name: empty-label-value
+        object: fixtures/empty-pod-label.json
+        assertions:
+          - violations: 1
+            message: app.kubernetes.io/instance
+      - name: excluded-namespace
+        object: fixtures/excluded.json
+        assertions:
+          - violations: 0
